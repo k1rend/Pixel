@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="/icon.ico">
+    <title>Pixel — вход</title>
+    <link rel="stylesheet" href="/styles.css">
+    <script src="/vendor/vue.global.prod.js"></script>
+    <script src="/app.js" defer></script>
+</head>
+<body>
+    <div id="app">
+        <main v-if="view === 'login'" class="login-view">
+            <img class="brand-logo" src="/logo.png" alt="Логотип Pixel">
+            <h1>Вход в систему</h1>
+            <form class="login-form" @submit.prevent="login">
+                <input v-model.trim="credentials.login" placeholder="Логин" autocomplete="username" required>
+                <input v-model="credentials.password" type="password" placeholder="Пароль" autocomplete="current-password" required>
+                <button class="button" type="submit">Войти</button>
+                <button class="button" type="button" @click="continueAsGuest">Продолжить как гость</button>
+            </form>
+            <p v-if="error" class="message error">{{ error }}</p>
+        </main>
+
+        <main v-else class="page">
+            <header class="topbar">
+                <div class="brand">
+                    <img src="/logo.png" alt="Pixel">
+                    <h1>{{ view === 'orders' ? 'Заказы' : 'Каталог товаров' }}</h1>
+                </div>
+                <div class="user-info">
+                    <span>{{ user ? user.fio : 'Гость' }}</span>
+                    <button v-if="user" class="button" @click="logout">Выйти</button>
+                    <button v-else class="button" @click="showLogin">Войти</button>
+                </div>
+            </header>
+
+            <p v-if="error" class="message error">{{ error }}</p>
+
+            <template v-if="view === 'catalog'">
+                <section v-if="isStaff" class="toolbar">
+                    <input v-model="search" class="search-input" placeholder="Поиск по товарам">
+                    <select v-model="sort">
+                        <option value="">Без сортировки</option>
+                        <option value="price-asc">Цена ↑</option>
+                        <option value="price-desc">Цена ↓</option>
+                        <option value="quantity-asc">Количество ↑</option>
+                        <option value="quantity-desc">Количество ↓</option>
+                    </select>
+                    <select v-model="discount">
+                        <option value="all">Все диапазоны</option>
+                        <option value="0-10">0–9,99%</option>
+                        <option value="10-20">10–19,99%</option>
+                        <option value="20+">20% и более</option>
+                    </select>
+                    <button v-if="isAdmin" class="button" @click="openProduct()">Добавить товар</button>
+                    <button v-if="isStaff" class="button" @click="openOrders">Заказы</button>
+                </section>
+                <h2>Каталог</h2>
+                <p v-if="loading" class="message">Загрузка товаров…</p>
+                <p v-else-if="!filteredProducts.length" class="message">Товары не найдены</p>
+                <table v-else class="products-table">
+                    <thead><tr><th class="photo-col">Фото</th><th>Товар</th><th class="discount-col">Скидка</th></tr></thead>
+                    <tbody>
+                        <tr v-for="product in filteredProducts" :key="product.productId"
+                            :class="{ 'out-of-stock': Number(product.quantity) === 0, 'big-discount': Number(product.discount) > 20 }">
+                            <td class="photo-col">
+                                <img class="product-photo" :src="imageUrl(product.picture)" alt="Фото товара"
+                                     @error="$event.target.src = '/images/picture.png'">
+                            </td>
+                            <td class="product-info" @click="isAdmin && openProduct(product)">
+                                <div class="line-strong">{{ product.category }} | {{ product.name }}</div>
+                                <div class="line-desc">{{ product.description }}</div>
+                                <div class="line-meta">{{ product.manufacturer }}; {{ product.importer }}</div>
+                                <div class="line-meta">
+                                    <span :class="Number(product.discount) > 0 ? 'old-price' : 'current-price'">{{ money(product.price) }} ₽</span>
+                                    <span v-if="Number(product.discount) > 0" class="discount-final">{{ money(product.price * (1 - product.discount / 100)) }} ₽</span>
+                                    | {{ product.unit }}
+                                </div>
+                                <div class="line-meta">На складе: {{ product.quantity }}</div>
+                            </td>
+                            <td class="discount-col">{{ Number(product.discount) > 0 ? `${Number(product.discount).toFixed(2)}%` : '—' }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </template>
+
+            <template v-else>
+                <section class="toolbar">
+                    <button class="button button-secondary" @click="view = 'catalog'; documentTitle()">Назад к товарам</button>
+                    <button v-if="isAdmin" class="button" @click="openOrder()">Добавить заказ</button>
+                </section>
+                <p v-if="loading" class="message">Загрузка заказов…</p>
+                <p v-else-if="!orders.length" class="message">Заказов нет</p>
+                <table v-else class="orders-table">
+                    <thead><tr><th>Заказ</th><th class="receive-col">Дата выдачи</th></tr></thead>
+                    <tbody>
+                        <tr v-for="order in orders" :key="order.orderId">
+                            <td class="order-info" @click="isAdmin && openOrder(order)">
+                                <div><b>Артикул заказа:</b> {{ order.article }}</div>
+                                <div><b>Статус:</b> {{ order.status }}</div>
+                                <div><b>Адрес пункта выдачи:</b> {{ order.address || '—' }}</div>
+                                <div><b>Дата заказа:</b> {{ order.orderDate }}</div>
+                                <button v-if="isAdmin" class="button button-danger" @click.stop="deleteOrder(order)">Удалить</button>
+                            </td>
+                            <td class="receive-col">{{ order.receiveDate }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </template>
+
+            <div v-if="productDialog" class="modal-backdrop">
+                <form class="dialog" @submit.prevent="saveProduct">
+                    <h2>{{ productForm.productId ? 'Редактирование товара' : 'Добавление товара' }}</h2>
+                    <label v-if="productForm.productId">ID<input :value="productForm.productId" readonly></label>
+                    <label>Артикул<input v-model.trim="productForm.article" required :readonly="!!productForm.productId"></label>
+                    <label>Наименование<input v-model.trim="productForm.name" required></label>
+                    <label>Категория<select v-model="productForm.category" required><option v-for="item in categoryOptions" :key="item">{{ item }}</option></select></label>
+                    <label>Описание<textarea v-model.trim="productForm.description" required></textarea></label>
+                    <label>Производитель<input v-model.trim="productForm.manufacturer" required></label>
+                    <label>Поставщик<select v-model="productForm.importer" required><option v-for="item in importerOptions" :key="item">{{ item }}</option></select></label>
+                    <label>Цена<input v-model.number="productForm.price" type="number" min="0" step="0.01" required></label>
+                    <label>Единица измерения<input v-model.trim="productForm.unit" required></label>
+                    <label>Количество на складе<input v-model.number="productForm.quantity" type="number" min="0" step="1" required></label>
+                    <label>Скидка, %<input v-model.number="productForm.discount" type="number" min="0" max="100" step="0.01" required></label>
+                    <label>Фото<input type="file" accept="image/*" @change="selectPicture"></label>
+                    <img v-if="productForm.picture" class="dialog-photo" :src="imageUrl(productForm.picture)" alt="Фото товара">
+                    <div class="dialog-actions">
+                        <button class="button" type="submit">Сохранить</button>
+                        <button v-if="productForm.productId" class="button button-danger" type="button" @click="deleteProduct(productForm)">Удалить</button>
+                        <button class="button button-secondary" type="button" @click="productDialog = false">Отмена</button>
+                    </div>
+                </form>
+            </div>
+
+            <div v-if="orderDialog" class="modal-backdrop">
+                <form class="dialog" @submit.prevent="saveOrder">
+                    <h2>{{ orderForm.orderId ? 'Редактирование заказа' : 'Добавление заказа' }}</h2>
+                    <label>Артикул заказа<input v-model.trim="orderForm.article" required></label>
+                    <label>Статус<select v-model="orderForm.status" required><option v-for="item in orderStatuses" :key="item">{{ item }}</option></select></label>
+                    <label>Адрес пункта выдачи<input v-model.trim="orderForm.address"></label>
+                    <label>Дата заказа<input v-model="orderForm.orderDate" type="date" required></label>
+                    <label>Дата выдачи<input v-model="orderForm.receiveDate" type="date" :min="orderForm.orderDate" required></label>
+                    <div class="dialog-actions">
+                        <button class="button" type="submit">Сохранить</button>
+                        <button class="button button-secondary" type="button" @click="orderDialog = false">Отмена</button>
+                    </div>
+                </form>
+            </div>
+        </main>
+    </div>
+</body>
+</html>
